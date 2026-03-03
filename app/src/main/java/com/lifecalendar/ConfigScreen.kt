@@ -18,8 +18,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
 import java.text.SimpleDateFormat
 import java.util.*
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -33,8 +36,10 @@ fun ConfigScreen(settingsManager: SettingsManager, onSave: () -> Unit) {
     val initialVacationStart by settingsManager.vacationStartFlow.collectAsState(initial = 0L)
     val initialVacationEnd by settingsManager.vacationEndFlow.collectAsState(initial = 0L)
     val initialIsLifeCalendar by settingsManager.isLifeCalendarFlow.collectAsState(initial = false)
+    val initialUseCustomBg by settingsManager.useCustomBgFlow.collectAsState(initial = false)
 
     var isLifeCalendar by remember(initialIsLifeCalendar) { mutableStateOf(initialIsLifeCalendar) }
+    var useCustomBg by remember(initialUseCustomBg) { mutableStateOf(initialUseCustomBg) }
     var goalName by remember(initialName) { mutableStateOf(initialName) }
     var startDate by remember(initialStart) { mutableStateOf(initialStart) }
     var endDate by remember(initialEnd) { mutableStateOf(initialEnd) }
@@ -43,6 +48,32 @@ fun ConfigScreen(settingsManager: SettingsManager, onSave: () -> Unit) {
     var vacationEnd by remember(initialVacationEnd) { mutableStateOf(if (initialVacationEnd > 0L) initialVacationEnd else System.currentTimeMillis() + 86400000L * 7) }
 
     val dateFormatter = remember { SimpleDateFormat("MMMM dd, yyyy", Locale.getDefault()) }
+
+    val imagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: android.net.Uri? ->
+        if (uri != null) {
+            coroutineScope.launch(Dispatchers.IO) {
+                try {
+                    val inputStream = context.contentResolver.openInputStream(uri)
+                    val outputFile = java.io.File(context.filesDir, "custom_bg.jpg")
+                    val outputStream = java.io.FileOutputStream(outputFile)
+                    inputStream?.copyTo(outputStream)
+                    inputStream?.close()
+                    outputStream.close()
+                    useCustomBg = true
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+            }
+        } else {
+            // User cancelled picking, if it wasn't already true, revert to false to not leave a broken state
+            val fileExists = java.io.File(context.filesDir, "custom_bg.jpg").exists()
+            if (!fileExists) {
+                useCustomBg = false
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -227,8 +258,55 @@ fun ConfigScreen(settingsManager: SettingsManager, onSave: () -> Unit) {
                 }
             }
 
-            // Vacation Toggle
+            // Custom Background Image Toggle
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    "Custom Background",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Switch(
+                    checked = useCustomBg,
+                    onCheckedChange = { 
+                        if (it) {
+                            imagePickerLauncher.launch("image/*")
+                        } else {
+                            useCustomBg = false
+                        }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colorScheme.primary,
+                        checkedTrackColor = MaterialTheme.colorScheme.primaryContainer,
+                        uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
+                )
+            }
+
+            if (useCustomBg) {
+                Button(
+                    onClick = { imagePickerLauncher.launch("image/*") },
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.secondary,
+                        contentColor = MaterialTheme.colorScheme.onSecondary
+                    )
+                ) {
+                    Text("Change Background Image")
+                }
+            }
+
+            // Vacation Toggle
+            if (!isLifeCalendar) {
+                Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 8.dp),
@@ -252,8 +330,9 @@ fun ConfigScreen(settingsManager: SettingsManager, onSave: () -> Unit) {
                     )
                 )
             }
+            }
 
-            if (vacationEnabled) {
+            if (vacationEnabled && !isLifeCalendar) {
                 // Vacation Start Date Card
                 Card(
                     modifier = Modifier
@@ -341,9 +420,9 @@ fun ConfigScreen(settingsManager: SettingsManager, onSave: () -> Unit) {
             Button(
                 onClick = {
                     coroutineScope.launch {
-                        val vStart = if (vacationEnabled) vacationStart else 0L
-                        val vEnd = if (vacationEnabled) vacationEnd else 0L
-                        settingsManager.saveGoal(goalName, startDate, endDate, vStart, vEnd, isLifeCalendar)
+                        val vStart = if (vacationEnabled && !isLifeCalendar) vacationStart else 0L
+                        val vEnd = if (vacationEnabled && !isLifeCalendar) vacationEnd else 0L
+                        settingsManager.saveGoal(goalName, startDate, endDate, vStart, vEnd, isLifeCalendar, useCustomBg)
                         onSave()
                     }
                 },

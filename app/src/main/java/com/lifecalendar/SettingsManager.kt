@@ -22,6 +22,7 @@ class SettingsManager(private val context: Context) {
         val VACATION_START = longPreferencesKey("vacation_start")
         val VACATION_END = longPreferencesKey("vacation_end")
         val IS_LIFE_CALENDAR = booleanPreferencesKey("is_life_calendar")
+        val USE_CUSTOM_BG = booleanPreferencesKey("use_custom_bg")
     }
 
     val goalNameFlow: Flow<String> = context.dataStore.data.map { preferences ->
@@ -48,7 +49,11 @@ class SettingsManager(private val context: Context) {
         preferences[IS_LIFE_CALENDAR] ?: false
     }
 
-    suspend fun saveGoal(name: String, start: Long, end: Long, vacationStart: Long = 0L, vacationEnd: Long = 0L, isLifeCalendar: Boolean = false) {
+    val useCustomBgFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        preferences[USE_CUSTOM_BG] ?: false
+    }
+
+    suspend fun saveGoal(name: String, start: Long, end: Long, vacationStart: Long = 0L, vacationEnd: Long = 0L, isLifeCalendar: Boolean = false, useCustomBg: Boolean = false) {
         context.dataStore.edit { preferences ->
             preferences[GOAL_NAME] = name
             preferences[START_DATE] = start
@@ -56,6 +61,7 @@ class SettingsManager(private val context: Context) {
             preferences[VACATION_START] = vacationStart
             preferences[VACATION_END] = vacationEnd
             preferences[IS_LIFE_CALENDAR] = isLifeCalendar
+            preferences[USE_CUSTOM_BG] = useCustomBg
         }
     }
 }

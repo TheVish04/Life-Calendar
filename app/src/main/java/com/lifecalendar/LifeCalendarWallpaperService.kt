@@ -42,6 +42,8 @@ class LifeCalendarWallpaperService : WallpaperService() {
         private var vacationStartMillis = 0L
         private var vacationEndMillis = 0L
         private var isLifeCalendar = false
+        private var useCustomBg = false
+        private var cachedBackground: android.graphics.Bitmap? = null
 
         override fun onCreate(surfaceHolder: SurfaceHolder?) {
             super.onCreate(surfaceHolder)
@@ -55,6 +57,7 @@ class LifeCalendarWallpaperService : WallpaperService() {
                 vacationStartMillis = settingsManager.vacationStartFlow.first()
                 vacationEndMillis = settingsManager.vacationEndFlow.first()
                 isLifeCalendar = settingsManager.isLifeCalendarFlow.first()
+                useCustomBg = settingsManager.useCustomBgFlow.first()
             }
         }
 
@@ -76,7 +79,13 @@ class LifeCalendarWallpaperService : WallpaperService() {
                     vacationStartMillis = settingsManager.vacationStartFlow.first()
                     vacationEndMillis = settingsManager.vacationEndFlow.first()
                     isLifeCalendar = settingsManager.isLifeCalendarFlow.first()
+                    useCustomBg = settingsManager.useCustomBgFlow.first()
                 }
+                
+                // Clear cached background to reload it if it changed
+                cachedBackground?.recycle()
+                cachedBackground = null
+                
                 drawFrame()
             } else {
                 handler.removeCallbacks(drawRunnable)
@@ -157,7 +166,7 @@ class LifeCalendarWallpaperService : WallpaperService() {
             var vacationUnitsTotal = 0
             var vacationUnitsElapsed = 0
 
-            if (vacationStartMillis > 0L && vacationEndMillis > 0L) {
+            if (!isLifeCalendar && vacationStartMillis > 0L && vacationEndMillis > 0L) {
                 val vacStart = vacStartMidnight.coerceAtLeast(startMidnight)
                 val vacEnd = (vacEndMidnight + 24L * 60 * 60 * 1000L).coerceAtMost(endMidnight)
                 if (vacStart < vacEnd) {
@@ -180,24 +189,56 @@ class LifeCalendarWallpaperService : WallpaperService() {
             if (percentage > 100) percentage = 100
 
             // Draw Background
-            canvas.drawColor(Color.parseColor("#000000"))
+            if (useCustomBg) {
+                if (cachedBackground == null) {
+                    val bgFile = java.io.File(this@LifeCalendarWallpaperService.filesDir, "custom_bg.jpg")
+                    if (bgFile.exists()) {
+                        try {
+                            cachedBackground = android.graphics.BitmapFactory.decodeFile(bgFile.absolutePath)
+                        } catch (e: Exception) {
+                            e.printStackTrace()
+                        }
+                    }
+                }
+                if (cachedBackground != null) {
+                    val bitmap = cachedBackground!!
+                    val scaleX = width / bitmap.width.toFloat()
+                    val scaleY = height / bitmap.height.toFloat()
+                    val scale = Math.max(scaleX, scaleY)
+                    
+                    val paintBg = Paint(Paint.FILTER_BITMAP_FLAG)
+                    val matrix = android.graphics.Matrix()
+                    // center pivot
+                    matrix.postTranslate(-bitmap.width / 2f, -bitmap.height / 2f)
+                    matrix.postScale(scale, scale)
+                    matrix.postTranslate(width / 2f, height / 2f)
+                    
+                    canvas.drawBitmap(bitmap, matrix, paintBg)
+                    // Dim the image with ~75% opacity black overlay for visibility of dots
+                    canvas.drawColor(Color.parseColor("#BF000000")) 
+                } else {
+                    canvas.drawColor(Color.parseColor("#000000"))
+                }
+            } else {
+                canvas.drawColor(Color.parseColor("#000000"))
+            }
 
             // Time for animations
             val time = SystemClock.uptimeMillis()
             val timeSinceWake = time - wakeTime
             
             // "Urgency Pulse" Logic
-            // Scales dynamically: 0% = 500ms, 10% = 450ms ... 100% = 100ms
-            val pulseSpeed = (500.0 - (percentage / 10) * 50.0).coerceAtLeast(100.0)
+            // Scales dynamically: 0% = 400ms, 10% = 370ms ... 100% = 100ms
+            val pulseSpeed = (400.0 - (percentage / 10) * 30.0).coerceAtLeast(100.0)
 
             // Breathing animation from 0.4 to 1.0 alpha using dynamic urgency speed
             val pulseAlpha = (155 + 100 * sin(time / pulseSpeed)).toInt().coerceIn(0, 255)
 
             // Calculate Grid Size
-            val maxGridWidth = width * 0.75f
-            val maxGridHeight = height * 0.45f
+            val maxGridWidth = if (isLifeCalendar) width * 0.90f else width * 0.75f
+            val maxGridHeight = if (isLifeCalendar) height * 0.70f else height * 0.45f
 
-            var cols = 18
+            var cols = if (isLifeCalendar) 52 else 18
             
             val calSim = java.util.Calendar.getInstance()
             val computeLayout = { targetCols: Int ->
@@ -213,7 +254,7 @@ class LifeCalendarWallpaperService : WallpaperService() {
                     } else {
                         startMidnight + 12L * 60 * 60 * 1000L + i * 24L * 60 * 60 * 1000L
                     }
-                    val isVacation = vacationStartMillis > 0L && vacationEndMillis > 0L &&
+                    val isVacation = !isLifeCalendar && vacationStartMillis > 0L && vacationEndMillis > 0L &&
                             dotMillis >= vacStartMidnight && dotMillis <= vacEndMidnight + 24L * 60 * 60 * 1000L
 
                     if (isVacation) {
@@ -252,21 +293,28 @@ class LifeCalendarWallpaperService : WallpaperService() {
             var spacingY = maxGridHeight / rows
 
             var baseSpacing = spacingX
-            if (rows * baseSpacing > maxGridHeight) {
+            if (!isLifeCalendar && rows * baseSpacing > maxGridHeight) {
                 val ratio = maxGridWidth / maxGridHeight
                 cols = Math.ceil(Math.sqrt(totalUnits * ratio.toDouble())).toInt()
                 layoutResult = computeLayout(cols)
                 rows = layoutResult.first
                 dotPositions = layoutResult.second
                 baseSpacing = Math.min(maxGridWidth / cols, maxGridHeight / rows)
+            } else if (isLifeCalendar) {
+                baseSpacing = Math.min(maxGridWidth / cols, maxGridHeight / rows)
             }
             
             val maxSpacing = width * 0.08f
             baseSpacing = baseSpacing.coerceAtMost(maxSpacing)
-            val dotRadius = baseSpacing * 0.35f
+            val dotRadius = if (isLifeCalendar) baseSpacing * 0.40f else baseSpacing * 0.35f
             
-            spacingX = baseSpacing
-            spacingY = (baseSpacing * 1.5f).coerceAtMost(maxGridHeight / rows)
+            if (!isLifeCalendar) {
+                spacingX = baseSpacing
+                spacingY = (baseSpacing * 1.5f).coerceAtMost(maxGridHeight / rows)
+            } else {
+                spacingX = baseSpacing
+                spacingY = baseSpacing
+            }
             
             val actualGridWidth = cols * spacingX
             val actualGridHeight = rows * spacingY
@@ -277,7 +325,7 @@ class LifeCalendarWallpaperService : WallpaperService() {
                 textAlign = Paint.Align.RIGHT
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
             }
-            val monthTextSpace = width * 0.1f // fixed space for month labels
+            val monthTextSpace = if (isLifeCalendar) 0f else width * 0.1f // fixed space for month labels
             val groupWidth = actualGridWidth + monthTextSpace
             val groupLeft = (width - groupWidth) / 2f
             
@@ -394,7 +442,7 @@ class LifeCalendarWallpaperService : WallpaperService() {
                     monthsLeft -= 1
                 }
             }
-            if (vacationStartMillis > 0L && vacationEndMillis > 0L) {
+            if (!isLifeCalendar && vacationStartMillis > 0L && vacationEndMillis > 0L) {
                 val vacStart = vacStartMidnight.coerceAtLeast(nowMidnight)
                 val vacEnd = (vacEndMidnight + 24L * 60 * 60 * 1000L).coerceAtMost(endMidnight)
                 if (vacStart < vacEnd) {
